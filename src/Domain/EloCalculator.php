@@ -1,19 +1,35 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Domain;
 
-class EloCalculator {
+final class EloCalculator
+{
+    public const INITIAL_RATING = 1300;
 
-    private int $kFactor = 40;
+    public const DEFAULT_K_FACTOR = 40;
 
-    public function calculate(int $winnerRating, int $loserRating): array
+    public function __construct(private readonly int $kFactor = self::DEFAULT_K_FACTOR)
     {
-        $expectedWin = 1 / (1 + pow(10, ($loserRating - $winnerRating) / 400));
-        $expectedLose = 1 - $expectedWin;
+        if ($kFactor <= 0) {
+            throw new \InvalidArgumentException('K-factor must be positive.');
+        }
+    }
 
-        $newWinnerRating = $winnerRating + $this->kFactor * (1 - $expectedWin);
-        $newLoserRating = $loserRating + $this->kFactor * (0 - $expectedLose);
+    public function kFactor(): int
+    {
+        return $this->kFactor;
+    }
 
-        return [round($newWinnerRating), round($newLoserRating)];
+    /**
+     * Punkty, które zyskuje zwycięzca i traci przegrany. Jedna zaokrąglona
+     * wartość dla obu stron sprawia, że suma rankingów się nie zmienia.
+     */
+    public function delta(int $winnerRating, int $loserRating): int
+    {
+        $expectedWin = 1 / (1 + 10 ** (($loserRating - $winnerRating) / 400));
+
+        return (int) round($this->kFactor * (1 - $expectedWin));
     }
 }

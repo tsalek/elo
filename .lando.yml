@@ -5,3 +5,20 @@ config:
 services:
   appserver:
     type: php:8.2
+    overrides:
+      environment:
+        # Pokazuje błędy PHP w przeglądarce zamiast strony 500 (tylko lokalnie).
+        APP_DEBUG: "1"
+tooling:
+  test:
+    service: appserver
+    description: Uruchamia testy PHPUnit
+    cmd: vendor/bin/phpunit
+  phpstan:
+    service: appserver
+    description: Uruchamia analizę statyczną PHPStan
+    cmd: vendor/bin/phpstan analyse --memory-limit=512M
+  hash-password:
+    service: appserver
+    description: Generuje zawartość auth.json z hashem hasła
+    cmd: php bin/hash-password.php
