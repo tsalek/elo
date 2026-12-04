@@ -14,7 +14,7 @@
 $seasonParam = $season->isActive() ? null : $season->id;
 $seasonLink = static fn (Domain\Season $s): string => url(['player' => $player->id, 'season' => $s->isActive() ? null : $s->id]);
 ?>
-<div class="container elo-container">
+<div class="container page-container">
     <p class="mb-2"><a href="<?= e(url(['season' => $seasonParam])) ?>">← Ranking</a></p>
 
     <h2 class="d-flex flex-wrap align-items-center gap-2 mb-3">

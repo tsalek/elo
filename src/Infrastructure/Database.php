@@ -57,9 +57,11 @@ final class Database implements TransactionRunner
         SQL,
         // Ukryty gracz nie występuje w rankingu ani w formularzach, ale jego mecze zostają w historii.
         2 => 'ALTER TABLE players ADD COLUMN hidden_at TEXT NULL',
+        // Sekrety aplikacji, np. klucz do podpisywania ciasteczka dostępu.
+        3 => 'CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)',
     ];
 
-    public const SCHEMA_VERSION = 2;
+    public const SCHEMA_VERSION = 3;
 
     private int $transactionDepth = 0;
 

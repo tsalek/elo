@@ -1,6 +1,6 @@
 /* Uzupełnienia do Bootstrapa 5.3. Kolory motywu pochodzą z data-bs-theme. */
 
-.elo-container {
+.page-container {
     max-width: 860px;
 }
 
@@ -46,4 +46,10 @@
 
 .chart-box-sm {
     height: clamp(220px, 40vh, 320px);
+}
+
+/* Strona z hasłem dla znajomych. */
+.gate-card {
+    max-width: 24rem;
+    margin-top: 2rem;
 }

@@ -14,6 +14,7 @@ use Infrastructure\LegacyJsonImporter;
 use Infrastructure\LoginResult;
 use Infrastructure\LoginThrottle;
 use Infrastructure\Session;
+use Infrastructure\Settings;
 use Infrastructure\SqliteMatchRepository;
 use Infrastructure\SqlitePlayerRepository;
 use Infrastructure\SqliteSeasonRepository;
@@ -74,10 +75,21 @@ final class App
         $matches = new SqliteMatchRepository($database->pdo);
         $seasons = new SqliteSeasonRepository($database->pdo);
 
+        $secure = self::isHttps();
+        $setCookie = static function (string $name, string $value, int $expiresAt) use ($secure): void {
+            setcookie($name, $value, [
+                'expires' => $expiresAt,
+                'path' => '/',
+                'secure' => $secure,
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ]);
+        };
+
         return new self(
             new RankingService($players, $matches, $seasons, $database),
-            new Auth($root . '/auth.json', new LoginThrottle($database->pdo)),
-            Session::start(self::isHttps()),
+            new Auth($root . '/auth.json', new LoginThrottle($database->pdo), new Settings($database->pdo), $setCookie),
+            Session::start($secure),
             new View($root . '/templates'),
         );
     }
@@ -112,7 +124,19 @@ final class App
         header('X-Frame-Options: DENY');
         header('Referrer-Policy: same-origin');
 
-        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+        $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+        if (!$this->auth->hasAccess()) {
+            // Bez hasła dla znajomych działa tylko logowanie.
+            if ($isPost && self::postString('action') === 'login') {
+                $this->handlePost();
+            } else {
+                $this->showGate();
+            }
+
+            return;
+        }
+
+        if ($isPost) {
             $this->handlePost();
         } elseif (isset($_GET['export'])) {
             $this->exportCsv();
@@ -125,15 +149,17 @@ final class App
 
     private function handlePost(): void
     {
+        $action = self::postString('action');
+        // Po logowaniu wracamy na stronę, z której przyszedł formularz (np. link do gracza).
+        $redirectTo = $action === 'login' ? (self::safeReturnTo(self::postString('return_to')) ?? './') : './';
+
         if (!$this->session->isValidCsrfToken($_POST['_csrf'] ?? null)) {
             $this->session->flash('danger', 'Formularz wygasł. Odśwież stronę i spróbuj ponownie.');
-            $this->redirect('./');
+            $this->redirect($redirectTo);
 
             return;
         }
 
-        $action = self::postString('action');
-        $redirectTo = './';
         try {
             switch ($action) {
                 case 'login':
@@ -163,14 +189,18 @@ final class App
 
     private function login(): void
     {
+        $hadAccess = $this->auth->hasAccess();
         $result = $this->auth->login(self::postString('password'), (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
 
         match ($result) {
-            LoginResult::Success => $this->session->flash('success', 'Zalogowano.'),
+            LoginResult::Success => $this->session->flash('success', 'Zalogowano jako admin.'),
             LoginResult::SuccessWithPlainTextPassword => $this->session->flash(
                 'warning',
-                'Zalogowano. Hasło w auth.json jest zapisane jawnym tekstem: zamień je na hash (php bin/hash-password.php, instrukcja w README).',
+                'Zalogowano jako admin. Hasło w auth.json jest zapisane jawnym tekstem: zamień je na hash (php bin/set-password.php admin, instrukcja w README).',
             ),
+            LoginResult::ViewerSuccess => $hadAccess
+                ? $this->session->flash('info', 'To hasło daje dostęp do strony, ale nie uprawnienia admina.')
+                : null,
             LoginResult::InvalidPassword => $this->session->flash('danger', 'Nieprawidłowe hasło.'),
             LoginResult::TooManyAttempts => $this->session->flash(
                 'danger',
@@ -232,6 +262,13 @@ final class App
         }
 
         return null;
+    }
+
+    private function showGate(): void
+    {
+        header('X-Robots-Tag: noindex, nofollow');
+        // Przed zalogowaniem strona nie zdradza, czego dotyczy.
+        $this->render('gate', 'Logowanie', gate: true);
     }
 
     private function showHome(): void
@@ -339,11 +376,13 @@ final class App
     }
 
     /** @param array<string, mixed> $vars */
-    private function render(string $template, string $title, array $vars = []): void
+    private function render(string $template, string $title, array $vars = [], bool $gate = false): void
     {
+        $query = (string) ($_SERVER['QUERY_STRING'] ?? '');
         $common = [
             'isAdmin' => $this->auth->isLoggedIn(),
             'csrfToken' => $this->session->csrfToken(),
+            'currentUrl' => self::safeReturnTo($query === '' ? './' : '?' . $query) ?? './',
         ];
         $content = $this->view->render($template, $vars + $common);
 
@@ -351,6 +390,7 @@ final class App
         echo $this->view->render('layout', $common + [
             'title' => $title,
             'content' => $content,
+            'isGate' => $gate,
             'flashes' => $this->session->takeFlashes(),
             'theme' => ($_COOKIE['theme'] ?? null) === 'light' ? 'light' : 'dark',
         ]);
@@ -359,6 +399,15 @@ final class App
     private function redirect(string $location): void
     {
         header('Location: ' . $location, true, 303);
+    }
+
+    /**
+     * Adres powrotu po logowaniu: tylko względny link do tej aplikacji („./” albo „?player=3”),
+     * żeby formularza nie dało się użyć do przekierowania na obcą stronę.
+     */
+    private static function safeReturnTo(string $value): ?string
+    {
+        return $value === './' || preg_match('/^\?[A-Za-z0-9_=&%.+\-]{0,200}$/', $value) === 1 ? $value : null;
     }
 
     private static function postString(string $key): string
