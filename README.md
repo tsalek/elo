@@ -1,7 +1,8 @@
 # elo
 
 Ranking bilardowy liczony systemem Elo: tabela graczy z rangami, historia meczów ze zmianą punktów,
-strony graczy z bilansem przeciwko rywalom, wykres rankingu i sezony.
+strony graczy z bilansem przeciwko rywalom, wykres rankingu i sezony. Strona może być dostępna
+tylko dla znajomych, po podaniu wspólnego hasła.
 
 ## Wymagania
 
@@ -12,23 +13,35 @@ strony graczy z bilansem przeciwko rywalom, wykres rankingu i sezony.
 
 ```bash
 lando start
-lando composer install          # tylko narzędzia deweloperskie (testy, PHPStan)
-lando hash-password > auth.json # ustawia hasło admina
+lando composer install       # tylko narzędzia deweloperskie (testy, PHPStan)
+lando set-password admin     # hasło admina
+lando set-password viewer    # opcjonalnie: hasło dla znajomych
 ```
 
-## Hasło admina
+## Hasła
 
-Hasło jest w pliku `auth.json` w katalogu głównym projektu (poza `public_html/`, nie trafia do repozytorium):
+Hasła są w pliku `auth.json` w katalogu głównym projektu (poza `public_html/`, nie trafia do repozytorium):
 
 ```json
-{"password_hash": "$2y$10$..."}
+{
+    "password_hash": "$2y$10$...",
+    "viewer_password_hash": "$2y$10$..."
+}
 ```
 
-Hash generuje `php bin/hash-password.php > auth.json` (albo `lando hash-password > auth.json`).
-Stary format z hasłem jawnym tekstem (`[{"password": "..."}]`) nadal działa, ale po zalogowaniu
+- **`password_hash`**: hasło admina (dodawanie graczy i meczów, sezony). Ustawia je `php bin/set-password.php admin`.
+- **`viewer_password_hash`**: hasło dla znajomych, które otwiera stronę. Ustawia je `php bin/set-password.php viewer`.
+  Dostęp jest zapamiętywany na urządzeniu przez rok (podpisane ciasteczko). Zmiana tego hasła wylogowuje
+  wszystkich znajomych. Bez tego pola strona jest publiczna.
+
+Skrypt sam zapisuje `auth.json` i zostawia pozostałe hasła bez zmian (nie przekierowuj jego wyjścia do pliku).
+Inny plik: `php bin/set-password.php viewer /ścieżka/do/auth.json`.
+
+Na stronie z hasłem działa też hasło admina. Uszkodzony `auth.json` blokuje stronę, zamiast ją otwierać.
+Stary format z hasłem admina jawnym tekstem (`[{"password": "..."}]`) nadal działa, ale po zalogowaniu
 aplikacja pokazuje ostrzeżenie, żeby go zamienić.
 
-Po 5 nieudanych próbach logowania z jednego adresu IP logowanie jest blokowane na 15 minut.
+Po 5 nieudanych próbach logowania (obu rodzajów) z jednego adresu IP logowanie jest blokowane na 15 minut.
 
 ## Dane
 
@@ -53,6 +66,16 @@ Po sprawdzeniu, że ranking wygląda tak jak wcześniej, usuń oba pliki JSON z 
 1. Wgraj `src/`, `templates/`, `public_html/` i `bin/` (katalog `vendor/` nie jest potrzebny na serwerze).
 2. Utwórz katalog `data/` obok `public_html/` z prawem zapisu dla serwera WWW.
 3. Umieść `auth.json` obok `public_html/`.
+
+### Przejście z `.htaccess` / `.htpasswd` na hasło w aplikacji
+
+1. Ustaw hasło dla znajomych w `auth.json` na serwerze (`php bin/set-password.php viewer`; bez SSH:
+   pobierz `auth.json`, uruchom skrypt lokalnie z jego ścieżką i wgraj plik z powrotem).
+   Możesz użyć tego samego hasła co w `.htpasswd`, wtedy znajomi nie muszą uczyć się nowego.
+2. Wgraj nową wersję aplikacji i sprawdź w oknie prywatnym, że po haśle z `.htaccess` pokazuje się
+   strona logowania („Wymagane logowanie”).
+3. Dopiero wtedy usuń z `public_html/.htaccess` linie `AuthType`, `AuthName`, `AuthUserFile`
+   i `Require valid-user` (pozostałe reguły zostaw) i skasuj `.htpasswd`.
 
 ## Jak liczony jest ranking
 

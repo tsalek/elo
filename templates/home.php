@@ -14,7 +14,7 @@ $seasonParam = $season->isActive() ? null : $season->id;
 $seasonLink = static fn (Domain\Season $s): string => url(['season' => $s->isActive() ? null : $s->id]);
 $canEdit = $isAdmin && $season->isActive();
 ?>
-<div class="container elo-container">
+<div class="container page-container">
     <?php require __DIR__ . '/_season_nav.php'; ?>
 
     <?php if ($canEdit): ?>

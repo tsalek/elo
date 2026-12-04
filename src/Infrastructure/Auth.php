@@ -5,19 +5,40 @@ declare(strict_types=1);
 namespace Infrastructure;
 
 /**
- * Logowanie admina hasłem z pliku auth.json (poza katalogiem publicznym).
- *
- * Zalecany format:     {"password_hash": "<wynik bin/hash-password.php>"}
- * Obsługiwany stary:   [{"password": "<hasło jawnym tekstem>"}]
+ * Dwa poziomy dostępu z hasłami z auth.json (patrz AuthConfig):
+ * - znajomi: hasło otwiera stronę, dostęp jest zapamiętywany w podpisanym ciasteczku na rok;
+ * - admin: sesja z uprawnieniami do zmian; logowanie admina daje też dostęp do strony.
  */
 final class Auth
 {
+    public const ACCESS_COOKIE = 'elo_access';
+
+    public const ACCESS_LIFETIME = 365 * 24 * 60 * 60;
+
+    /** Ciasteczko starsze niż tyle jest odnawiane, więc aktywni znajomi nie muszą logować się co rok. */
+    private const ACCESS_RENEW_AFTER = 30 * 24 * 60 * 60;
+
     private const SESSION_KEY = 'is_admin';
 
+    private ?AuthConfig $config = null;
+
+    private bool $accessGrantedNow = false;
+
+    /** @var \Closure(): int */
+    private readonly \Closure $clock;
+
+    /**
+     * @param \Closure(string, string, int): void $setCookie zapisuje ciasteczko (nazwa, wartość, czas wygaśnięcia)
+     * @param (\Closure(): int)|null $clock
+     */
     public function __construct(
         private readonly string $configFile,
         private readonly LoginThrottle $throttle,
+        private readonly Settings $settings,
+        private readonly \Closure $setCookie,
+        ?\Closure $clock = null,
     ) {
+        $this->clock = $clock ?? static fn (): int => time();
     }
 
     public function login(string $password, string $clientIp): LoginResult
@@ -26,31 +47,36 @@ final class Auth
             return LoginResult::TooManyAttempts;
         }
 
-        $config = $this->readConfig();
-        if ($config === null) {
+        $config = $this->config();
+        if (!$config->valid || !$config->hasAnyPassword()) {
             return LoginResult::NotConfigured;
         }
 
-        $valid = isset($config['password_hash'])
-            ? password_verify($password, $config['password_hash'])
-            : hash_equals($config['password'] ?? '', $password);
+        if ($config->isAdminPassword($password)) {
+            $this->throttle->clear($clientIp);
+            // Nowy identyfikator sesji po zalogowaniu chroni przed session fixation.
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_regenerate_id(true);
+            }
+            $_SESSION[self::SESSION_KEY] = true;
+            $this->grantAccess($config);
 
-        if (!$valid) {
-            $this->throttle->recordFailure($clientIp);
-
-            return LoginResult::InvalidPassword;
+            return $config->usesPlainTextAdminPassword() ? LoginResult::SuccessWithPlainTextPassword : LoginResult::Success;
         }
 
-        $this->throttle->clear($clientIp);
-        // Nowy identyfikator sesji po zalogowaniu chroni przed session fixation.
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            session_regenerate_id(true);
-        }
-        $_SESSION[self::SESSION_KEY] = true;
+        if ($config->isViewerPassword($password)) {
+            $this->throttle->clear($clientIp);
+            $this->grantAccess($config);
 
-        return isset($config['password_hash']) ? LoginResult::Success : LoginResult::SuccessWithPlainTextPassword;
+            return LoginResult::ViewerSuccess;
+        }
+
+        $this->throttle->recordFailure($clientIp);
+
+        return LoginResult::InvalidPassword;
     }
 
+    /** Wylogowuje admina; dostęp do strony zostaje. */
     public function logout(): void
     {
         unset($_SESSION[self::SESSION_KEY]);
@@ -64,39 +90,55 @@ final class Auth
         return ($_SESSION[self::SESSION_KEY] ?? false) === true;
     }
 
-    /**
-     * @return array{password_hash?: string, password?: string}|null
-     */
-    private function readConfig(): ?array
+    /** Czy bieżący użytkownik może oglądać stronę. */
+    public function hasAccess(): bool
     {
-        if (!is_file($this->configFile)) {
-            error_log(sprintf('elo: brak pliku %s, logowanie wyłączone', $this->configFile));
-
-            return null;
+        $config = $this->config();
+        if (!$config->requiresViewerPassword() || $this->accessGrantedNow || $this->isLoggedIn()) {
+            return true;
+        }
+        if (!$config->valid) {
+            return false;
         }
 
-        try {
-            $data = json_decode((string) file_get_contents($this->configFile), true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException $e) {
-            error_log(sprintf('elo: nieprawidłowy JSON w %s: %s', $this->configFile, $e->getMessage()));
-
-            return null;
+        $token = $_COOKIE[self::ACCESS_COOKIE] ?? null;
+        $expiresAt = is_string($token) ? AccessToken::expiresAt($this->accessKey($config), $token, $this->now()) : null;
+        if ($expiresAt === null) {
+            return false;
+        }
+        if ($expiresAt - $this->now() < self::ACCESS_LIFETIME - self::ACCESS_RENEW_AFTER) {
+            $this->grantAccess($config);
         }
 
-        // Stary format to lista z jednym obiektem.
-        if (is_array($data) && array_is_list($data)) {
-            $data = $data[0] ?? null;
+        return true;
+    }
+
+    private function grantAccess(AuthConfig $config): void
+    {
+        $this->accessGrantedNow = true;
+        if ($config->viewerHash === null) {
+            return;
         }
 
-        if (is_array($data) && isset($data['password_hash']) && is_string($data['password_hash']) && $data['password_hash'] !== '') {
-            return ['password_hash' => $data['password_hash']];
-        }
-        if (is_array($data) && isset($data['password']) && is_string($data['password']) && $data['password'] !== '') {
-            return ['password' => $data['password']];
-        }
+        $expiresAt = $this->now() + self::ACCESS_LIFETIME;
+        ($this->setCookie)(self::ACCESS_COOKIE, AccessToken::issue($this->accessKey($config), $expiresAt), $expiresAt);
+    }
 
-        error_log(sprintf('elo: %s nie zawiera pola password_hash', $this->configFile));
+    /**
+     * Klucz zależy od hasła dla znajomych: po jego zmianie wszystkie wydane ciasteczka przestają działać.
+     */
+    private function accessKey(AuthConfig $config): string
+    {
+        return hash_hmac('sha256', (string) $config->viewerHash, $this->settings->secret('access_cookie_key'));
+    }
 
-        return null;
+    private function config(): AuthConfig
+    {
+        return $this->config ??= AuthConfig::load($this->configFile);
+    }
+
+    private function now(): int
+    {
+        return ($this->clock)();
     }
 }
