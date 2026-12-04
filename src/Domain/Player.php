@@ -1,41 +1,16 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Domain;
 
-class Player {
-
-    private string $name;
-
-    private int $rating;
-
-    public function __construct(string $name, int $rating = 1300)
-    {
-        $this->name = $name;
-        $this->rating = $rating;
-    }
-
-    public function name(): string
-    {
-        return $this->name;
-    }
-
-    public function rating(): int
-    {
-        return $this->rating;
-    }
-
-    public function setRating(int $rating): void
-    {
-        $this->rating = $rating;
-    }
-
-    public function toArray(): array
-    {
-        return ['name' => $this->name, 'rating' => $this->rating];
-    }
-
-    public static function fromArray(array $data): self
-    {
-        return new self($data['name'], $data['rating']);
+final class Player
+{
+    public function __construct(
+        public readonly int $id,
+        public readonly string $name,
+        /** Ukryty gracz nie występuje w rankingu ani w formularzach; jego mecze zostają w historii. */
+        public readonly bool $hidden = false,
+    ) {
     }
 }

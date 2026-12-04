@@ -1,9 +1,19 @@
 .idea
 
+# Hasło admina (patrz README) – nigdy do repozytorium
 auth.json
 
 public_html/.htaccess
 .htpasswd
 
+# Baza danych (SQLite) i jej kopie
+/data/*
+!/data/.gitkeep
+
+# Stare pliki danych sprzed migracji do SQLite
 /public_html/matches.json
 /public_html/players.json
+
+# Narzędzia deweloperskie
+/vendor/
+/.phpunit.cache/
